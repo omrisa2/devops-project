@@ -30,13 +30,17 @@ The interactive API docs are at http://127.0.0.1:8000/docs
 
 ## Run the tests and the checks
 
-    pytest --cov            # the unit tests; fails below 75% coverage
-    ruff check .            # lint
-    ruff format --check .   # formatting
-    mypy                    # types
+    pytest --cov                   # the unit tests; fails below 75% coverage
+    ruff check .                   # lint
+    ruff format --check .          # formatting
+    mypy                           # types
+    bandit -r app                  # security: risky patterns in the code
+    pip-audit -r requirements.txt  # security: known vulnerabilities in the requirements
 
 The settings are in `pyproject.toml`. The same checks run on every push
 (`branch.yml`) and on every pull request (`pr.yml`), on Python 3.13 and 3.14.
+On a pull request, the `security` job also runs Bandit, pip-audit, the dependency
+review, and Trivy on the built image (fixable HIGH and CRITICAL findings fail it).
 
 To run them before each commit, once after cloning:
 

@@ -153,4 +153,50 @@ jobs:
     needs: image-build
     runs-on: ubuntu-latest
     steps:
-      - run: echo "security - Task 9 scans the code and the image here"
+      - name: Check out the repository
+        uses: actions/checkout@v7
+
+      - name: Download the image file from image-build
+        uses: actions/download-artifact@v8
+        with:
+          name: image
+
+      - name: Set up Python, with a cache for pip downloads
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+
+      - name: Install the scan tools
+        run: pip install -r requirements-dev.txt
+
+      # Every scan runs even if an earlier one failed, so one run shows all
+      # the findings. Any failed scan still fails the job.
+
+      - name: Scan the code with Bandit
+        run: bandit -r app
+
+      - name: Scan the requirements with pip-audit
+        if: ${{ !cancelled() }}
+        run: pip-audit -r requirements.txt
+
+      - name: Review the dependencies this pull request adds or changes
+        if: ${{ !cancelled() }}
+        uses: actions/dependency-review-action@v5.0.1
+        with:
+          fail-on-severity: high
+
+      - name: Scan the image with Trivy (fails on fixable HIGH and CRITICAL)
+        if: ${{ !cancelled() }}
+        # Third-party action: pinned to the commit of v0.36.0, not to the movable tag.
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          input: ${{ github.workspace }}/image.tar
+          version: v0.77.0
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
