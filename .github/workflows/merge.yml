@@ -4,6 +4,11 @@ on:
   push:
     branches: [main]
 
+# Least privilege: every job's GITHUB_TOKEN can only read the code.
+# deploy sets its own permissions block, which replaces this one for that job.
+permissions:
+  contents: read
+
 jobs:
   image-push:
     runs-on: ubuntu-latest
