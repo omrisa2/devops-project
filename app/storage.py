@@ -79,7 +79,9 @@ class PostgresStorage:
                 "VALUES (%(title)s, %(author)s, %(year)s, %(read)s) RETURNING *",
                 data.model_dump(),
             ).fetchone()
-        assert row is not None
+        # A real check, not an assert: python -O removes asserts (Bandit B101).
+        if row is None:
+            raise RuntimeError("INSERT ... RETURNING returned no row")
         return Book(**row)
 
     def list_all(self) -> list[Book]:
