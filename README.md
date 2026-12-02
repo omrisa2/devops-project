@@ -17,7 +17,8 @@ One resource, the book: `id`, `title`, `author`, `year`, `read`.
 | `DELETE /books/<id>` | deletes one book    |
 | `GET /healthz`       | says the app is up  |
 
-Storage is in memory for now.
+Books are stored in PostgreSQL when `DATABASE_URL` is set, and in memory otherwise
+(the unit tests use memory).
 
 ## Run it locally
 
@@ -59,6 +60,7 @@ Plain `pytest` does not collect them. To run them locally:
     until docker exec it-db pg_isready -U books; do sleep 1; done
     docker run -d --name it-app --network host \
         -e DATABASE_URL=postgresql://books:local@localhost:5432/books devops-project:pr
+    until curl -fsS http://localhost:8000/healthz; do sleep 1; done
     pytest integration -v
     docker rm -f it-app it-db
 
@@ -74,4 +76,9 @@ On a pull request, `integration-tests` runs them against the image from `image-b
 | `merge.yml` | a merge into `main`              | image-push → deploy → smoke-test                         |
 
 `main` is protected: every change reaches it through a pull request with an approval,
-and the pull request checks (lint, unit-tests, image-build, integration-tests) must pass.
+and the pull request checks (lint, unit-tests, image-build, integration-tests, security)
+must pass.
+
+CodeQL scans every pull request and `main`, and push protection blocks a push that
+contains a known secret. Dependabot opens weekly pull requests that bump the pinned
+versions (`.github/dependabot.yml`).
