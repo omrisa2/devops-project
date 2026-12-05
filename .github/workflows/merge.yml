@@ -32,7 +32,7 @@ jobs:
           docker push "$IMAGE"
           echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
 
-  # Staging first: deploy and smoke test (deploy.yml) in the staging environment.
+  # Staging first: deploy, smoke test and notify (deploy.yml) in the staging environment.
   staging:
     needs: image-push
     # A called workflow cannot get more permissions than the job that calls it.
@@ -43,6 +43,9 @@ jobs:
     with:
       environment: staging
       image: ${{ needs.image-push.outputs.image }}
+    # Only this secret, by name (not secrets: inherit).
+    secrets:
+      SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
 
   # Production starts only after every job in staging passed, smoke test included.
   # The production environment then waits for a reviewer's approval.
@@ -55,3 +58,5 @@ jobs:
     with:
       environment: production
       image: ${{ needs.image-push.outputs.image }}
+    secrets:
+      SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
