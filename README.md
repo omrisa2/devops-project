@@ -69,11 +69,13 @@ On a pull request, `integration-tests` runs them against the image from `image-b
 
 ## The pipeline
 
-| Workflow    | Runs on                          | Jobs                                                     |
-|-------------|----------------------------------|----------------------------------------------------------|
-| `branch.yml`| a push to any branch but `main`  | lint, unit-tests                                         |
-| `pr.yml`    | a pull request to `main`         | lint, unit-tests → image-build → integration-tests, security |
-| `merge.yml` | a merge into `main`              | image-push → deploy → smoke-test                         |
+| Workflow       | Runs on                             | Jobs                                                          |
+|----------------|-------------------------------------|---------------------------------------------------------------|
+| `branch.yml`   | a push to any branch but `main`     | lint, unit-tests                                              |
+| `pr.yml`       | a pull request to `main`            | lint, unit-tests → image-build → integration-tests, security  |
+| `merge.yml`    | a merge into `main`                 | image-push → staging → production                             |
+| `rollback.yml` | by hand (Actions → Rollback)        | check-tag → rollback                                          |
+| `deploy.yml`   | called by `merge.yml` and `rollback.yml` | deploy → smoke-test → notify                             |
 
 `main` is protected: every change reaches it through a pull request with an approval,
 and the pull request checks (lint, unit-tests, image-build, integration-tests, security)
@@ -82,3 +84,29 @@ must pass.
 CodeQL scans every pull request and `main`, and push protection blocks a push that
 contains a known secret. Dependabot opens weekly pull requests that bump the pinned
 versions (`.github/dependabot.yml`).
+
+## Deployments
+
+The app runs on EKS. Each GitHub environment deploys to its own namespace, with its
+own PostgreSQL and its own load balancer:
+
+| Environment  | Namespace | Deploys                                                     |
+|--------------|-----------|-------------------------------------------------------------|
+| `staging`    | `staging` | right after `image-push`                                    |
+| `production` | `web`     | after every staging job passed, once a reviewer approves it |
+
+Both environments accept only `main`. The image is tagged with the merge commit's SHA,
+and the same image goes to staging and then to production. The pipeline reaches AWS
+through OIDC, with no stored AWS key: the role trusts only jobs that run in these
+two environments.
+
+To roll back, find an earlier merge commit (each one is an image tag):
+
+    git log --first-parent --format='%H %s' -5 main
+
+Then Actions → Rollback → Run workflow, with that full SHA and the environment.
+A rollback runs the same deploy and smoke test, and production still waits for an approval.
+
+Every deployment, merge or rollback, posts its result to a Slack channel through an
+incoming webhook (the secret `SLACK_WEBHOOK_URL`). A failure to post does not fail
+the deployment.
