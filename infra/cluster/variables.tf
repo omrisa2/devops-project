@@ -21,8 +21,9 @@ variable "pipeline_role_name" {
   default     = "devops-project-pipeline"
 }
 
-variable "namespace" {
-  description = "The one namespace the pipeline may change"
-  type        = string
-  default     = "web"
+# staging = the staging environment, web = production (task 10).
+variable "namespaces" {
+  description = "The namespaces the pipeline may change"
+  type        = list(string)
+  default     = ["staging", "web"]
 }
