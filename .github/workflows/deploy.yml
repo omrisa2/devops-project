@@ -1,0 +1,149 @@
+name: Deploy
+
+# A reusable workflow: it runs only when another workflow calls it.
+# merge.yml calls it twice: for staging, then for production.
+on:
+  workflow_call:
+    inputs:
+      environment:
+        description: "GitHub environment to deploy to: staging or production"
+        required: true
+        type: string
+      image:
+        description: "Full image reference: docker.io/<user>/devops-project:<sha>"
+        required: true
+        type: string
+
+# Least privilege: the default for every job in this file.
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    # The environment gives this job its variables (NAMESPACE), its rules
+    # (only main; production waits for an approval), and the OIDC subject
+    # repo:...:environment:<name> that the AWS role trusts.
+    environment:
+      name: ${{ inputs.environment }}
+      url: ${{ steps.url.outputs.url }}
+    permissions:
+      contents: read
+      id-token: write # lets this job ask GitHub for an ID token
+    outputs:
+      url: ${{ steps.url.outputs.url }}
+    # Inputs and variables reach the scripts as environment variables,
+    # not as ${{ }} pasted into the script text.
+    env:
+      ENVIRONMENT: ${{ inputs.environment }}
+      NAMESPACE: ${{ vars.NAMESPACE }}
+      IMAGE: ${{ inputs.image }}
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v7
+
+      - name: Show what goes where
+        run: |
+          if [ -z "$NAMESPACE" ]; then
+            echo "the $ENVIRONMENT environment has no NAMESPACE variable"
+            exit 1
+          fi
+          echo "Environment: $ENVIRONMENT"
+          echo "Namespace:   $NAMESPACE"
+          echo "Image:       $IMAGE"
+
+      - name: Show the ID token's claims (what AWS checks)
+        run: |
+          TOKEN=$(curl -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=sts.amazonaws.com" | jq -r .value)
+          echo "::add-mask::$TOKEN"
+          PAYLOAD=$(echo "$TOKEN" | cut -d. -f2 | tr '_-' '/+')
+          while [ $(( ${#PAYLOAD} % 4 )) -ne 0 ]; do PAYLOAD="$PAYLOAD="; done
+          echo "$PAYLOAD" | base64 -d | jq '{iss, aud, sub, repository, ref, environment, iat, exp}'
+
+      - name: Trade GitHub's ID token for AWS credentials
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Ask AWS who the job is
+        run: aws sts get-caller-identity
+
+      - name: Point kubectl at the cluster
+        run: aws eks update-kubeconfig --name "${{ vars.EKS_CLUSTER }}" --region "${{ vars.AWS_REGION }}"
+
+      - name: Ask Kubernetes who the job is
+        run: |
+          kubectl version --client
+          kubectl auth whoami
+
+      - name: Set the namespace and the image tag
+        working-directory: deploy
+        run: |
+          kustomize version
+          kustomize edit set namespace "$NAMESPACE"
+          kustomize edit set image "docker.io/${{ vars.DOCKERHUB_USERNAME }}/devops-project=$IMAGE"
+          cat kustomization.yaml
+
+      - name: Apply the manifests
+        run: kubectl apply -k deploy/
+
+      - name: Wait for the rollout
+        run: |
+          kubectl rollout status deployment/db -n "$NAMESPACE" --timeout=180s
+          kubectl rollout status deployment/devops-project -n "$NAMESPACE" --timeout=180s
+
+      - name: Get the load balancer's address
+        id: url
+        run: |
+          for i in $(seq 1 30); do
+            HOST=$(kubectl get service devops-project -n "$NAMESPACE" \
+              -o jsonpath='{.status.loadBalancer.ingress[0].hostname}')
+            if [ -n "$HOST" ]; then break; fi
+            echo "no address yet ($i/30), waiting 10s"
+            sleep 10
+          done
+          if [ -z "$HOST" ]; then echo "the load balancer got no address"; exit 1; fi
+          echo "url=http://$HOST" >> "$GITHUB_OUTPUT"
+          echo "$ENVIRONMENT URL: http://$HOST" >> "$GITHUB_STEP_SUMMARY"
+
+  smoke-test:
+    needs: deploy
+    runs-on: ubuntu-latest
+    env:
+      URL: ${{ needs.deploy.outputs.url }}
+    steps:
+      - name: Wait until /healthz answers
+        run: |
+          for i in $(seq 1 30); do
+            if curl -fsS "$URL/healthz"; then echo; exit 0; fi
+            echo "not answering yet ($i/30), waiting 10s"
+            sleep 10
+          done
+          echo "/healthz did not answer within 5 minutes"
+          exit 1
+
+      - name: Create, read, and delete one book
+        run: |
+          STATUS=$(curl -sS -o created.json -w '%{http_code}' -X POST "$URL/books" \
+            -H "Content-Type: application/json" \
+            -d '{"title": "Smoke Test", "author": "Pipeline"}')
+          echo "POST /books -> $STATUS"
+          cat created.json; echo
+          if [ "$STATUS" != 201 ]; then exit 1; fi
+          ID=$(jq -r .id created.json)
+
+          for i in 1 2 3 4 5; do
+            STATUS=$(curl -sS -o /dev/null -w '%{http_code}' "$URL/books/$ID")
+            echo "GET /books/$ID (try $i) -> $STATUS"
+            if [ "$STATUS" != 200 ]; then exit 1; fi
+          done
+
+          STATUS=$(curl -sS -o /dev/null -w '%{http_code}' -X DELETE "$URL/books/$ID")
+          echo "DELETE /books/$ID -> $STATUS"
+          if [ "$STATUS" != 204 ]; then exit 1; fi
+
+          STATUS=$(curl -sS -o /dev/null -w '%{http_code}' "$URL/books/$ID")
+          echo "GET /books/$ID after delete -> $STATUS"
+          if [ "$STATUS" != 404 ]; then exit 1; fi
