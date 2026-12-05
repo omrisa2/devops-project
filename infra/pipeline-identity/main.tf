@@ -31,7 +31,8 @@ resource "aws_iam_openid_connect_provider" "github" {
 }
 
 # The role's trust policy: who may become this role.
-# Only a token from GitHub, addressed to STS, for this repository's main branch.
+# Only a token from GitHub, addressed to STS, for a job of this repository
+# that runs in one of its GitHub environments (staging, production).
 data "aws_iam_policy_document" "trust" {
   statement {
     actions = ["sts:AssumeRoleWithWebIdentity"]
@@ -47,15 +48,19 @@ data "aws_iam_policy_document" "trust" {
       values   = ["sts.amazonaws.com"]
     }
 
-    # Two forms of the same identity: by name, and by name with GitHub's
-    # numeric IDs (the immutable subject). A token matching either one passes.
+    # A job with "environment: <name>" gets the subject ...:environment:<name>
+    # instead of ...:ref:refs/heads/main. For each environment, two forms of
+    # the same identity: by name, and by name with GitHub's numeric IDs
+    # (the immutable subject). A token matching any one of them passes.
     condition {
       test     = "StringEquals"
       variable = "token.actions.githubusercontent.com:sub"
-      values = [
-        "repo:${var.github_owner}/${var.github_repo}:ref:refs/heads/main",
-        "repo:${var.github_owner}@${var.github_owner_id}/${var.github_repo}@${var.github_repo_id}:ref:refs/heads/main",
-      ]
+      values = flatten([
+        for env in var.environments : [
+          "repo:${var.github_owner}/${var.github_repo}:environment:${env}",
+          "repo:${var.github_owner}@${var.github_owner_id}/${var.github_repo}@${var.github_repo_id}:environment:${env}",
+        ]
+      ])
     }
   }
 }

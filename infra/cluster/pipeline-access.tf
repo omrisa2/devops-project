@@ -28,7 +28,7 @@ resource "aws_eks_access_entry" "pipeline" {
   type          = "STANDARD"
 }
 
-# ...and may edit one namespace, and nothing else.
+# ...and may edit its namespaces (staging and web), and nothing else.
 resource "aws_eks_access_policy_association" "pipeline" {
   cluster_name  = module.my_eks_cluster.cluster_name
   principal_arn = data.aws_iam_role.pipeline.arn
@@ -36,7 +36,7 @@ resource "aws_eks_access_policy_association" "pipeline" {
 
   access_scope {
     type       = "namespace"
-    namespaces = [var.namespace]
+    namespaces = var.namespaces
   }
 
   depends_on = [aws_eks_access_entry.pipeline]

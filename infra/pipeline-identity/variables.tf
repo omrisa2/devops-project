@@ -33,3 +33,11 @@ variable "github_repo_id" {
   type        = string
   default     = "1445397189"
 }
+
+# GitHub environments (Settings -> Environments) whose jobs may become the role.
+# Each environment allows only main, and production also needs an approval.
+variable "environments" {
+  description = "GitHub environments whose jobs may assume the role"
+  type        = list(string)
+  default     = ["staging", "production"]
+}
