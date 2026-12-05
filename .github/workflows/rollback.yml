@@ -1,0 +1,59 @@
+name: Rollback
+
+# Started by hand: Actions -> Rollback -> Run workflow.
+# Deploys an image that an earlier merge already pushed, without building.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Image tag to deploy again: the full 40-character SHA of an earlier merge commit"
+        required: true
+        type: string
+      environment:
+        description: "Where to roll back"
+        required: true
+        type: choice
+        options:
+          - production
+          - staging
+        default: production
+
+# Least privilege: every job's GITHUB_TOKEN can only read the code.
+permissions:
+  contents: read
+
+jobs:
+  check-tag:
+    runs-on: ubuntu-latest
+    outputs:
+      image: ${{ steps.image.outputs.image }}
+    # The tag is typed by a person: it reaches the script as an environment
+    # variable, never pasted into the script text with ${{ }}.
+    env:
+      TAG: ${{ inputs.tag }}
+      ENVIRONMENT: ${{ inputs.environment }}
+      DOCKERHUB_USERNAME: ${{ vars.DOCKERHUB_USERNAME }}
+    steps:
+      - name: Check the tag and build the image reference
+        id: image
+        run: |
+          if ! [[ "$TAG" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "the tag must be a full commit SHA: 40 characters, 0-9 and a-f"
+            exit 1
+          fi
+          IMAGE="docker.io/$DOCKERHUB_USERNAME/devops-project:$TAG"
+          echo "Rolling back $ENVIRONMENT to $IMAGE"
+          echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
+          echo "Rollback of $ENVIRONMENT to $TAG" >> "$GITHUB_STEP_SUMMARY"
+
+  # The same deploy and smoke test as a merge, in the chosen environment.
+  rollback:
+    needs: check-tag
+    # A called workflow cannot get more permissions than the job that calls it.
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/deploy.yml
+    with:
+      environment: ${{ inputs.environment }}
+      image: ${{ needs.check-tag.outputs.image }}
