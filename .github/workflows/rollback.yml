@@ -46,7 +46,7 @@ jobs:
           echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
           echo "Rollback of $ENVIRONMENT to $TAG" >> "$GITHUB_STEP_SUMMARY"
 
-  # The same deploy and smoke test as a merge, in the chosen environment.
+  # The same deploy, smoke test and notify as a merge, in the chosen environment.
   rollback:
     needs: check-tag
     # A called workflow cannot get more permissions than the job that calls it.
@@ -57,3 +57,6 @@ jobs:
     with:
       environment: ${{ inputs.environment }}
       image: ${{ needs.check-tag.outputs.image }}
+    # Only this secret, by name (not secrets: inherit).
+    secrets:
+      SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}

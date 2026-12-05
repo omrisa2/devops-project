@@ -1,7 +1,7 @@
 name: Deploy
 
 # A reusable workflow: it runs only when another workflow calls it.
-# merge.yml calls it twice: for staging, then for production.
+# merge.yml calls it for staging, then for production; rollback.yml calls it once.
 on:
   workflow_call:
     inputs:
@@ -13,6 +13,11 @@ on:
         description: "Full image reference: docker.io/<user>/devops-project:<sha>"
         required: true
         type: string
+    # A called workflow gets only the secrets its caller passes by name.
+    secrets:
+      SLACK_WEBHOOK_URL:
+        description: "Incoming webhook URL of the Slack channel"
+        required: true
 
 # Least privilege: the default for every job in this file.
 permissions:
@@ -32,6 +37,7 @@ jobs:
       id-token: write # lets this job ask GitHub for an ID token
     outputs:
       url: ${{ steps.url.outputs.url }}
+      namespace: ${{ vars.NAMESPACE }}
     # Inputs and variables reach the scripts as environment variables,
     # not as ${{ }} pasted into the script text.
     env:
@@ -147,3 +153,34 @@ jobs:
           STATUS=$(curl -sS -o /dev/null -w '%{http_code}' "$URL/books/$ID")
           echo "GET /books/$ID after delete -> $STATUS"
           if [ "$STATUS" != 404 ]; then exit 1; fi
+
+  # Runs after every deployment, whether it passed or failed (Pipeline Identities, Part 7).
+  notify:
+    needs: [deploy, smoke-test]
+    if: always()
+    runs-on: ubuntu-latest
+    env:
+      ENVIRONMENT: ${{ inputs.environment }}
+      IMAGE: ${{ inputs.image }}
+      NAMESPACE: ${{ needs.deploy.outputs.namespace }}
+      URL: ${{ needs.deploy.outputs.url }}
+      DEPLOY_RESULT: ${{ needs.deploy.result }}
+      SMOKE_RESULT: ${{ needs.smoke-test.result }}
+      SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+    steps:
+      - name: Tell the team on Slack
+        # Slack being down must not fail the deployment (production waits for staging).
+        continue-on-error: true
+        run: |
+          SHA="${IMAGE##*:}"
+          RUN_URL="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          if [ "$DEPLOY_RESULT" = success ] && [ "$SMOKE_RESULT" = success ]; then
+            TEXT=":white_check_mark: Deployed ${SHA:0:7} to $ENVIRONMENT (namespace $NAMESPACE), smoke test passed. $URL"
+          else
+            TEXT=":x: Deploying ${SHA:0:7} to $ENVIRONMENT failed (deploy: $DEPLOY_RESULT, smoke test: $SMOKE_RESULT)."
+          fi
+          TEXT="$TEXT <$RUN_URL|Open the run>"
+          echo "$TEXT"
+          jq -n --arg text "$TEXT" '{text: $text}' |
+            curl -fsS -H "Content-Type: application/json" --data @- "$SLACK_WEBHOOK_URL"
+          echo
