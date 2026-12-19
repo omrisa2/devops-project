@@ -4,6 +4,56 @@ A reading-list CRUD API in FastAPI, delivered by a CI/CD pipeline on GitHub Acti
 Built as the final project of a DevOps course, following the guidelines at
 https://www.yuval.guide/project/devops-project/
 
+## Architecture
+
+How a change reaches production:
+
+```mermaid
+flowchart LR
+    dev(["Developer"]) -->|"push to a branch"| br["branch.yml<br/>lint, unit tests"]
+    dev -->|"pull request to main"| pr["pr.yml<br/>lint, unit tests, image build,<br/>integration tests, security scans"]
+    pr -->|"6 required checks<br/>+ reviewer approval"| mg["merge into main"]
+    mg --> ip["image-push<br/>tag = merge commit SHA"]
+    ip --> hub[("Docker Hub<br/>private repository")]
+    ip --> stg["staging<br/>deploy + smoke test"]
+    stg -->|"reviewer approval"| prod["production<br/>deploy + smoke test"]
+    rb["rollback.yml<br/>by hand, an earlier SHA"] -.-> stg
+    rb -.-> prod
+    stg -.->|"result"| slack(["Slack"])
+    prod -.->|"result"| slack
+```
+
+Where it runs:
+
+```mermaid
+flowchart LR
+    subgraph aws["AWS, us-west-2"]
+        iam["IAM role<br/>trusts only the staging and<br/>production environments"]
+        subgraph vpc["VPC: 2 AZs, public + private subnets, NAT gateway"]
+            subgraph eks["EKS cluster"]
+                subgraph stgns["namespace: staging"]
+                    lb1["load balancer"] --> app1["FastAPI, 2 pods"] --> db1[("PostgreSQL")]
+                end
+                subgraph webns["namespace: web (production)"]
+                    lb2["load balancer"] --> app2["FastAPI, 2 pods"] --> db2[("PostgreSQL")]
+                end
+            end
+        end
+    end
+    tf["Terraform<br/>run locally, state in S3"] -->|"creates"| aws
+    gh["GitHub Actions<br/>deploy.yml"] -->|"OIDC token"| iam
+    gh -->|"kubectl apply -k<br/>with short-lived credentials"| eks
+    hub[("Docker Hub")] -.->|"same image"| app1
+    hub -.->|"same image"| app2
+    users(["Users"]) -->|"HTTP"| lb2
+```
+
+Terraform runs from a workstation, not from the pipeline. The pipeline stores no AWS
+key: each deploy job trades a GitHub OIDC token for short-lived credentials. Each
+namespace has its own load balancer and its own PostgreSQL, which has no persistent
+volume, so its data is lost when the pod restarts. The cluster costs money by the hour,
+so it is created at the start of a work session and destroyed at its end.
+
 ## The API
 
 One resource, the book: `id`, `title`, `author`, `year`, `read`.
