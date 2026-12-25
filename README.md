@@ -78,6 +78,7 @@ Books are stored in PostgreSQL when `DATABASE_URL` is set, and in memory otherwi
     uvicorn app.main:app --reload
 
 The interactive API docs are at http://127.0.0.1:8000/docs
+On a deployed environment, the same page is at `/docs` on its load balancer's address.
 
 ## Run the tests and the checks
 
