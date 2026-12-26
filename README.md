@@ -146,6 +146,8 @@ own PostgreSQL and its own load balancer:
 | `staging`    | `staging` | right after `image-push`                                    |
 | `production` | `web`     | after every staging job passed, once a reviewer approves it |
 
+Each environment's address is in the run's Summary and in its Slack message; add `/docs` to it for the API docs.
+
 Both environments accept only `main`. The image is tagged with the merge commit's SHA,
 and the same image goes to staging and then to production. The pipeline reaches AWS
 through OIDC, with no stored AWS key: the role trusts only jobs that run in these
