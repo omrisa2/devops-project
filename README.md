@@ -66,6 +66,7 @@ One resource, the book: `id`, `title`, `author`, `year`, `read`.
 | `PUT /books/<id>`    | replaces one book   |
 | `DELETE /books/<id>` | deletes one book    |
 | `GET /healthz`       | says the app is up  |
+| `GET /docs`          | interactive API docs |
 
 Books are stored in PostgreSQL when `DATABASE_URL` is set, and in memory otherwise
 (the unit tests use memory).
