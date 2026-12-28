@@ -161,6 +161,7 @@ To roll back, find an earlier merge commit (each one is an image tag):
 
 Then Actions → Rollback → Run workflow, with that full SHA and the environment.
 A rollback runs the same deploy and smoke test, and production still waits for an approval.
+A deploy or a rollback keeps the load balancer's address: only the pods behind it are replaced.
 
 Every deployment, merge or rollback, posts its result to a Slack channel through an
 incoming webhook (the secret `SLACK_WEBHOOK_URL`). A failure to post does not fail
