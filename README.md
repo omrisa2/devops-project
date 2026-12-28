@@ -57,6 +57,7 @@ so it is created at the start of a work session and destroyed at its end.
 ## The API
 
 One resource, the book: `id`, `title`, `author`, `year`, `read`.
+`title` and `author` are required; `year` and `read` are optional (`read` is `false` by default).
 
 | Method and path      | Does                |
 |----------------------|---------------------|
